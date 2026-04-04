@@ -1,0 +1,24 @@
+# Voice Dictation - Dependencies
+# Install: pip install -r requirements.txt
+
+# STT Engine
+faster-whisper>=1.0.0
+
+# Audio capture
+sounddevice>=0.4.6
+numpy>=1.24.0
+
+# VAD (Silero) - requires torch
+# Install torch with CUDA separately first:
+#   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+
+# System tray
+pystray>=0.19.4
+Pillow>=10.0.0
+
+# Text injection
+pynput>=1.7.6
+pyperclip>=1.8.2
+
+# Global hotkey
+keyboard>=0.13.5

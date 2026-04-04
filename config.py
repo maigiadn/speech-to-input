@@ -1,0 +1,76 @@
+"""
+Voice Dictation - Configuration Module
+Quản lý cấu hình ứng dụng, lưu/load từ file JSON.
+"""
+
+import json
+import os
+
+CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".voice-dictation")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+
+DEFAULT_CONFIG = {
+    # Model settings
+    "model_size": "small",
+    "language": "vi",
+    "device": "cuda",
+    "compute_type": "float16",
+
+    # Hotkey
+    "hotkey": "ctrl+shift+a",
+
+    # VAD settings
+    "vad_threshold": 0.45,
+    "silence_duration": 0.7,
+    "min_speech_duration": 0.3,
+
+    # Audio settings
+    "sample_rate": 16000,
+    "chunk_duration_ms": 32,
+
+    # Performance
+    "beam_size": 3,
+    "max_segment_duration": 30,
+}
+
+
+class Config:
+    """Application configuration with persistence."""
+
+    def __init__(self):
+        self._config = DEFAULT_CONFIG.copy()
+        self.load()
+
+    @property
+    def chunk_size(self):
+        return int(self._config["sample_rate"] * self._config["chunk_duration_ms"] / 1000)
+
+    def load(self):
+        if os.path.exists(CONFIG_FILE):
+            try:
+                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+                    self._config.update(saved)
+            except (json.JSONDecodeError, IOError):
+                pass
+
+    def save(self):
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(self._config, f, indent=2, ensure_ascii=False)
+
+    def get(self, key, default=None):
+        return self._config.get(key, default)
+
+    def set(self, key, value):
+        self._config[key] = value
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            return super().__getattribute__(name)
+        if name in ("load", "save", "get", "set", "chunk_size"):
+            return super().__getattribute__(name)
+        return self._config.get(name)
+
+    def __repr__(self):
+        return f"Config({self._config})"
