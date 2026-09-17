@@ -23,6 +23,8 @@ class AudioCapture:
         self.on_segment_complete = on_segment_complete
         self.is_recording = False
         self._thread = None
+        self._state_lock = threading.Lock()
+        self._stop_requested = threading.Event()
 
         # VAD model (loaded lazily)
         self._vad_model = None
@@ -52,25 +54,45 @@ class AudioCapture:
 
     def start(self):
         """Start audio capture in background thread."""
-        if self.is_recording:
-            return
+        with self._state_lock:
+            if self.is_recording:
+                return True
 
         self._load_vad()
-        self.is_recording = True
-        self._reset_state()
-        self._thread = threading.Thread(target=self._record_loop, daemon=True)
-        self._thread.start()
+
+        # Loading VAD can take a while. The user may turn dictation off while
+        # it is loading, so do not open the microphone after a pending stop.
+        with self._state_lock:
+            if self._stop_requested.is_set():
+                logger.info("Audio capture start cancelled.")
+                return False
+            self.is_recording = True
+            self._reset_state()
+            self._thread = threading.Thread(target=self._record_loop, daemon=True)
+            self._thread.start()
         logger.info("Audio capture started.")
+        return True
 
-    def stop(self):
+    def stop(self, flush=False):
         """Stop audio capture."""
-        self.is_recording = False
-        if self._thread:
-            self._thread.join(timeout=3)
-            self._thread = None
+        self._stop_requested.set()
+        with self._state_lock:
+            self.is_recording = False
+            thread = self._thread
 
-        # Process any remaining buffered speech
-        self._flush_buffer()
+        if thread and thread is not threading.current_thread():
+            thread.join(timeout=3)
+
+        with self._state_lock:
+            if self._thread is thread:
+                self._thread = None
+
+        if flush:
+            self._flush_buffer()
+        else:
+            # Turning dictation off must discard partial speech, otherwise it
+            # can still be transcribed after the microphone appears disabled.
+            self._reset_state()
         logger.info("Audio capture stopped.")
 
     def _reset_state(self):
@@ -107,7 +129,7 @@ class AudioCapture:
                 blocksize=chunk_size,
             ) as stream:
                 logger.info(f"Microphone stream opened (SR={sr}, chunk={chunk_size})")
-                while self.is_recording:
+                while self.is_recording and not self._stop_requested.is_set():
                     audio_chunk, overflowed = stream.read(chunk_size)
                     if overflowed:
                         logger.warning("Audio buffer overflow!")

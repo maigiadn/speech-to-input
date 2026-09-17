@@ -31,6 +31,9 @@ DEFAULT_CONFIG = {
     # Performance
     "beam_size": 3,
     "max_segment_duration": 30,
+
+    # System settings
+    "run_at_startup": False,
 }
 
 

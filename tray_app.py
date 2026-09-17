@@ -4,8 +4,11 @@ Icon khay hệ thống với menu bật/tắt.
 """
 
 import logging
+import os
+import subprocess
 import pystray
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
+from utils.startup_manager import set_startup, is_startup_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -51,28 +54,138 @@ def _create_icon_image(active: bool) -> Image.Image:
     return img
 
 
-class TrayApp:
-    """System tray application with toggle functionality."""
+HOTKEY_PRESETS = [
+    "ctrl+shift+a",
+    "ctrl+shift+d",
+    "ctrl+shift+v",
+    "ctrl+alt+space",
+    "ctrl+win+v",
+]
 
-    def __init__(self, on_toggle, on_quit):
+
+class TrayApp:
+    """System tray application with configuration menu."""
+
+    def __init__(self, on_toggle, on_quit, config=None, on_model_change=None, on_hotkey_change=None):
         self.on_toggle = on_toggle
         self.on_quit = on_quit
+        self.on_model_change = on_model_change
+        self.on_hotkey_change = on_hotkey_change
+        self.config = config
         self.is_active = False
         self.icon = None
 
     def _build_menu(self):
-        """Build the context menu."""
+        """Build the context menu with configuration options."""
+        # Check current startup status
+        startup_enabled = is_startup_enabled()
+
+        current_hotkey = self.config.hotkey if self.config else "ctrl+shift+a"
+        hotkey_label = current_hotkey.upper().replace("+", " + ")
+
+        def model_action(size):
+            def action(icon, item):
+                self._on_model_click(size)
+            return action
+
+        def hotkey_action(hotkey):
+            def action(icon, item):
+                self._on_hotkey_click(hotkey)
+            return action
+
+        model_items = []
+        for size in ["tiny", "base", "small", "medium"]:
+            current_size = self.config.model_size if self.config else ""
+            label = f"✓ {size.capitalize()}" if size == current_size else size.capitalize()
+            model_items.append(pystray.MenuItem(
+                label,
+                model_action(size)
+            ))
+
+        hotkey_items = []
+        for hk in HOTKEY_PRESETS:
+            label = f"✓ {hk.upper()}" if hk == current_hotkey else hk.upper()
+            hotkey_items.append(pystray.MenuItem(
+                label,
+                hotkey_action(hk)
+            ))
+
         return pystray.Menu(
             pystray.MenuItem(
-                lambda item: "⏹ Tắt Dictation (Ctrl+Shift+A)"
+                lambda item: f"⏹ Tắt Dictation ({hotkey_label})"
                 if self.is_active
-                else "🎤 Bật Dictation (Ctrl+Shift+A)",
+                else f"🎤 Bật Dictation ({hotkey_label})",
                 self._on_toggle_click,
-                default=True,  # Double-click action
+                default=True,
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                "⚙️ Cài đặt Model",
+                pystray.Menu(*model_items)
+            ),
+            pystray.MenuItem(
+                "⌨️ Phím tắt",
+                pystray.Menu(*hotkey_items)
+            ),
+            pystray.MenuItem(
+                "🚀 Chạy cùng Windows",
+                self._on_startup_click,
+                checked=lambda item: is_startup_enabled(),
+            ),
+            pystray.MenuItem(
+                "📂 Mở thư mục cấu hình",
+                self._on_open_config_folder
+            ),
+            pystray.MenuItem(
+                "📝 Xem Nhật Ký (Logs)",
+                self._on_view_logs
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("❌ Thoát", self._on_quit_click),
         )
+
+    def _on_model_click(self, size):
+        if self.config and self.config.model_size != size:
+            logger.info(f"Changing model size to: {size}")
+            self.config.set("model_size", size)
+            self.config.save()
+            if self.on_model_change:
+                self.on_model_change(size)
+            self._update_icon()
+
+    def _on_hotkey_click(self, hotkey):
+        if self.config and self.config.hotkey != hotkey:
+            logger.info(f"Changing hotkey to: {hotkey}")
+            if self.on_hotkey_change:
+                ok = self.on_hotkey_change(hotkey)
+                if not ok:
+                    if self.icon:
+                        self.icon.notify(f"Không thể đặt phím tắt '{hotkey.upper()}'.", "Voice Dictation")
+                    return
+            self.config.set("hotkey", hotkey)
+            self.config.save()
+            if self.icon:
+                self.icon.notify(f"Phím tắt mới: {hotkey.upper()}", "Voice Dictation")
+            self._update_icon()
+
+    def _on_startup_click(self, icon, item):
+        new_state = not is_startup_enabled()
+        if set_startup(new_state):
+            if self.config:
+                self.config.set("run_at_startup", new_state)
+                self.config.save()
+            logger.info(f"Startup setting changed to: {new_state}")
+            self._update_icon()
+
+    def _on_open_config_folder(self, icon, item):
+        from config import CONFIG_DIR
+        os.startfile(CONFIG_DIR) if hasattr(os, "startfile") else subprocess.run(["explorer", CONFIG_DIR])
+
+    def _on_view_logs(self, icon, item):
+        from config import CONFIG_DIR
+        log_file = os.path.join(CONFIG_DIR, "app.log")
+        if os.path.exists(log_file):
+            os.startfile(log_file) if hasattr(os, "startfile") else subprocess.run(["notepad", log_file])
 
     def _on_toggle_click(self, icon, item):
         self.toggle()
