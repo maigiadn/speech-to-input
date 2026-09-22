@@ -10,35 +10,71 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
-def _detect_best_device():
-    """Detect the best device and compute type for CTranslate2."""
-    try:
-        import ctranslate2
-        supported = ctranslate2.get_supported_compute_types("cuda")
-        if "float16" in supported:
-            logger.info("CTranslate2 CUDA support detected (float16)")
-            return "cuda", "float16"
-        elif "int8" in supported:
-            logger.info("CTranslate2 CUDA support detected (int8)")
-            return "cuda", "int8"
-        elif supported:
-            ct = supported.pop()
-            logger.info(f"CTranslate2 CUDA support detected ({ct})")
-            return "cuda", ct
-    except Exception as e:
-        logger.warning(f"CTranslate2 CUDA not available: {e}")
+# Thu tu uu tien khi compute_type trong config khong dung duoc
+_COMPUTE_PREFERENCE = {
+    "cuda": ("float16", "int8_float16", "int8", "float32"),
+    "cpu": ("int8", "float32"),
+}
 
-    # Fallback to CPU
-    try:
-        import ctranslate2
-        supported = ctranslate2.get_supported_compute_types("cpu")
-        if "int8" in supported:
-            return "cpu", "int8"
-        elif "float32" in supported:
-            return "cpu", "float32"
-    except Exception:
-        pass
 
+def _supported_compute_types(device):
+    import ctranslate2
+    return set(ctranslate2.get_supported_compute_types(device))
+
+
+def _resolve_device(config):
+    """
+    Chon device + compute_type, uu tien dung config truoc.
+
+    config.device = "auto" -> tu do chon. Nguoc lai thu dung device duoc yeu
+    cau; neu compute_type yeu cau khong duoc ho tro thi ha xuong loai tot nhat
+    con dung duoc va ghi ro trong log (thay vi im lang bo qua config).
+    """
+    requested_device = (config.device or "auto").strip().lower()
+    requested_ct = (config.compute_type or "").strip().lower()
+    if requested_ct == "auto":
+        requested_ct = ""
+
+    if requested_device == "cpu":
+        candidates = ["cpu"]
+    else:
+        candidates = ["cuda", "cpu"]
+
+    for device in candidates:
+        try:
+            supported = _supported_compute_types(device)
+        except Exception as e:
+            logger.warning(f"CTranslate2 {device} not available: {e}")
+            continue
+        if not supported:
+            continue
+
+        honours_request = requested_device in (device, "auto")
+
+        if honours_request and requested_ct in supported:
+            logger.info(f"Using {device} ({requested_ct}) from config.")
+            return device, requested_ct
+
+        for compute_type in _COMPUTE_PREFERENCE[device]:
+            if compute_type not in supported:
+                continue
+            if honours_request and requested_ct:
+                logger.warning(
+                    f"compute_type '{requested_ct}' khong duoc ho tro tren "
+                    f"{device} (co: {sorted(supported)}), dung '{compute_type}'."
+                )
+            elif device == requested_device or requested_device == "auto":
+                logger.info(
+                    f"Using {device} ({compute_type}) - loai tot nhat duoc ho tro."
+                )
+            else:
+                logger.warning(
+                    f"{requested_device} khong dung duoc, chuyen sang "
+                    f"{device} ({compute_type})."
+                )
+            return device, compute_type
+
+    logger.warning("No supported compute type found, defaulting to cpu/int8.")
     return "cpu", "int8"
 
 
@@ -59,8 +95,8 @@ class STTEngine:
 
         from faster_whisper import WhisperModel
 
-        # Auto-detect best device
-        device, compute_type = _detect_best_device()
+        # Resolve device from config, falling back only when needed
+        device, compute_type = _resolve_device(self.config)
         self._actual_device = device
         self._actual_compute_type = compute_type
 
@@ -133,6 +169,12 @@ class STTEngine:
 
     def is_loaded(self) -> bool:
         return self._loaded
+
+    def describe(self) -> str:
+        """Mo ta device dang thuc su dung (de log dung su that)."""
+        if not self._loaded:
+            return "chua nap"
+        return f"{self._actual_device} ({self._actual_compute_type})"
 
     def unload(self):
         if self.model is not None:

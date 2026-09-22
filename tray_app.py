@@ -66,14 +66,33 @@ HOTKEY_PRESETS = [
 class TrayApp:
     """System tray application with configuration menu."""
 
-    def __init__(self, on_toggle, on_quit, config=None, on_model_change=None, on_hotkey_change=None):
+    def __init__(self, on_toggle, on_quit, config=None, on_model_change=None,
+                 on_hotkey_change=None, on_device_change=None):
         self.on_toggle = on_toggle
         self.on_quit = on_quit
         self.on_model_change = on_model_change
         self.on_hotkey_change = on_hotkey_change
+        self.on_device_change = on_device_change
         self.config = config
         self.is_active = False
         self.icon = None
+        # Enumerating audio devices is slow and the menu is rebuilt on every
+        # icon update, so cache the list and refresh it only on demand.
+        self._input_devices = []
+
+    def _refresh_input_devices(self):
+        from audio_capture import list_input_devices
+        self._input_devices = list_input_devices()
+        return self._input_devices
+
+    def notify(self, message, title="Voice Dictation"):
+        """Show a balloon notification, ignoring platforms that lack support."""
+        if not self.icon:
+            return
+        try:
+            self.icon.notify(message, title)
+        except Exception as e:
+            logger.debug(f"Tray notification failed: {e}")
 
     def _build_menu(self):
         """Build the context menu with configuration options."""
@@ -102,6 +121,22 @@ class TrayApp:
                 model_action(size)
             ))
 
+        def device_action(name):
+            def action(icon, item):
+                self._on_device_click(name)
+            return action
+
+        current_device = self.config.input_device if self.config else None
+        device_items = [pystray.MenuItem(
+            "✓ Mặc định hệ thống" if not current_device else "Mặc định hệ thống",
+            device_action(None),
+        )]
+        for _index, name in self._input_devices:
+            label = f"✓ {name}" if name == current_device else name
+            device_items.append(pystray.MenuItem(label, device_action(name)))
+        device_items.append(pystray.Menu.SEPARATOR)
+        device_items.append(pystray.MenuItem("🔄 Quét lại thiết bị", self._on_rescan_devices))
+
         hotkey_items = []
         for hk in HOTKEY_PRESETS:
             label = f"✓ {hk.upper()}" if hk == current_hotkey else hk.upper()
@@ -122,6 +157,10 @@ class TrayApp:
             pystray.MenuItem(
                 "⚙️ Cài đặt Model",
                 pystray.Menu(*model_items)
+            ),
+            pystray.MenuItem(
+                "🎙️ Micro",
+                pystray.Menu(*device_items)
             ),
             pystray.MenuItem(
                 "⌨️ Phím tắt",
@@ -168,6 +207,22 @@ class TrayApp:
                 self.icon.notify(f"Phím tắt mới: {hotkey.upper()}", "Voice Dictation")
             self._update_icon()
 
+    def _on_device_click(self, name):
+        if not self.config or self.config.input_device == name:
+            return
+        logger.info(f"Changing input device to: {name or 'system default'}")
+        self.config.set("input_device", name)
+        self.config.save()
+        if self.on_device_change:
+            self.on_device_change(name)
+        self.notify(f"Micro: {name or 'Mặc định hệ thống'}")
+        self._update_icon()
+
+    def _on_rescan_devices(self, icon, item):
+        self._refresh_input_devices()
+        logger.info(f"Rescanned input devices: {len(self._input_devices)} found.")
+        self._update_icon()
+
     def _on_startup_click(self, icon, item):
         new_state = not is_startup_enabled()
         if set_startup(new_state):
@@ -212,6 +267,7 @@ class TrayApp:
 
     def run(self):
         """Run the tray app (blocks main thread)."""
+        self._refresh_input_devices()
         self.icon = pystray.Icon(
             "voice_dictation",
             _create_icon_image(False),

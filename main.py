@@ -15,7 +15,7 @@ import threading
 import queue
 from config import Config, CONFIG_DIR
 from stt_engine import STTEngine
-from audio_capture import AudioCapture
+from audio_capture import AudioCapture, load_vad_model
 from text_injector import TextInjector
 from tray_app import TrayApp
 
@@ -34,6 +34,12 @@ for log_dir in (CONFIG_DIR, os.path.join(tempfile.gettempdir(), "voice-dictation
         log_fallback_reason = e
 
 if sys.stdout is not None:
+    # Console Windows mac dinh la cp1252 va se nem UnicodeEncodeError khi log
+    # tieng Viet. File log da la utf-8; chi can console khong vo.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):
+        pass
     handlers.append(logging.StreamHandler(sys.stdout))
 if not handlers:
     handlers.append(logging.NullHandler())
@@ -69,6 +75,27 @@ class VoiceDictationApp:
         self._state_lock = threading.RLock()
         self._dictation_active = False
         self._activation_generation = 0
+
+    def _notify(self, message):
+        """Show a tray balloon so problems are visible without opening the log."""
+        if self.tray:
+            self.tray.notify(message)
+
+    def _preload(self):
+        """
+        Nap san Whisper + Silero ngay khi app khoi dong.
+
+        Truoc day model chi duoc nap o lan bat dictation dau tien, nen tray
+        bao "ON" nhung micro mo cham toi ~60 giay sau do - moi thu nguoi dung
+        noi trong khoang do bi mat trang ma khong co canh bao nao.
+        """
+        try:
+            self.stt_engine.load_model()
+            load_vad_model()
+            logger.info(f"Preload xong. Whisper dang chay tren {self.stt_engine.describe()}.")
+        except Exception as e:
+            logger.error(f"Preload failed: {e}")
+            self._notify(f"Không nạp được model: {e}")
 
     def _start_transcription_worker(self):
         """Start background thread for transcription."""
@@ -164,6 +191,7 @@ class VoiceDictationApp:
             capture = AudioCapture(
                 self.config,
                 lambda segment: self._on_segment_complete(generation, segment),
+                on_warning=self._notify,
             )
             with self._state_lock:
                 if not self._is_current_activation(generation):
@@ -208,6 +236,28 @@ class VoiceDictationApp:
 
         if was_active:
             # Restart if it was active
+            threading.Thread(
+                target=self._activate_dictation,
+                args=(generation,),
+                daemon=True,
+            ).start()
+
+    def _on_device_change(self, device_name):
+        """Handle microphone change from tray menu. Restarts capture if active."""
+        logger.info(f"Input device changed to: {device_name or 'system default'}")
+
+        with self._state_lock:
+            was_active = self._dictation_active
+            self._activation_generation += 1
+            generation = self._activation_generation
+            capture = self.audio_capture
+            self.audio_capture = None
+
+        if capture:
+            capture.stop(flush=False)
+        self._discard_pending_transcriptions()
+
+        if was_active:
             threading.Thread(
                 target=self._activate_dictation,
                 args=(generation,),
@@ -270,9 +320,12 @@ class VoiceDictationApp:
         logger.info("  Voice Dictation App Starting")
         logger.info("=" * 50)
         logger.info(f"  Model    : {self.config.model_size}")
-        logger.info(f"  Device   : {self.config.device} ({self.config.compute_type})")
+        logger.info(
+            f"  Device   : {self.config.device} ({self.config.compute_type}) [yêu cầu]"
+        )
         logger.info(f"  Language : {self.config.language}")
         logger.info(f"  Hotkey   : {self.config.hotkey}")
+        logger.info(f"  Micro    : {self.config.input_device or 'mặc định hệ thống'}")
         logger.info(f"  VAD      : Silero (threshold={self.config.vad_threshold})")
         logger.info("=" * 50)
 
@@ -282,13 +335,18 @@ class VoiceDictationApp:
         # Setup global hotkey
         self._setup_hotkey()
 
+        # Warm up Whisper + Silero now so the first hotkey press records
+        # immediately instead of dropping the first minute of speech.
+        threading.Thread(target=self._preload, daemon=True).start()
+
         # Run tray app (blocks main thread)
         self.tray = TrayApp(
             on_toggle=self._on_toggle,
             on_quit=self._on_quit,
             config=self.config,
             on_model_change=self._on_model_change,
-            on_hotkey_change=self._on_hotkey_change
+            on_hotkey_change=self._on_hotkey_change,
+            on_device_change=self._on_device_change,
         )
         self.tray.run()
 
