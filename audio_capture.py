@@ -96,6 +96,7 @@ class AudioCapture:
         self._silence_counter = 0
         self._is_speaking = False
         self._speech_sample_count = 0
+        self._buffered_sample_count = 0
 
         # Watchdog: theo dõi xem micro có thực sự nghe thấy gì không
         self._watch_started_at = 0.0
@@ -160,6 +161,7 @@ class AudioCapture:
         self._silence_counter = 0
         self._is_speaking = False
         self._speech_sample_count = 0
+        self._buffered_sample_count = 0
         if self._vad_model is not None:
             self._vad_model.reset_states()
 
@@ -179,6 +181,7 @@ class AudioCapture:
                 self.on_segment_complete(segment)
         self._speech_buffer = []
         self._speech_sample_count = 0
+        self._buffered_sample_count = 0
 
     def _record_loop(self):
         """Main recording loop."""
@@ -278,9 +281,12 @@ class AudioCapture:
             self._silence_counter = 0
             self._speech_buffer.append(chunk)
             self._speech_sample_count += len(chunk)
+            self._buffered_sample_count += len(chunk)
 
-            # Force-process if segment is too long
-            if self._speech_sample_count >= max_samples:
+            # Force-process if segment is too long. Đo theo lượng audio thật
+            # trong buffer, không theo riêng phần có tiếng, nếu không một câu
+            # nhiều khoảng ngắt sẽ vượt xa max_segment_duration.
+            if self._buffered_sample_count >= max_samples:
                 logger.info("Max segment duration reached, force processing.")
                 self._complete_segment()
 
@@ -289,6 +295,7 @@ class AudioCapture:
                 # In speech mode but silence detected
                 self._silence_counter += 1
                 self._speech_buffer.append(chunk)  # Include trailing silence
+                self._buffered_sample_count += len(chunk)
 
                 if self._silence_counter >= silence_chunks_threshold:
                     # Utterance complete
@@ -299,19 +306,27 @@ class AudioCapture:
         """Complete current speech segment and send for transcription."""
         if self._speech_buffer:
             min_samples = int(self.config.min_speech_duration * self.config.sample_rate)
-            duration = self._speech_sample_count / self.config.sample_rate
+            sr = self.config.sample_rate
+            speech_s = self._speech_sample_count / sr
+            total_s = self._buffered_sample_count / sr
 
+            # Ngưỡng tối thiểu xét trên phần có tiếng, nhưng log phải nói đúng
+            # độ dài đoạn audio thực sự gửi cho Whisper.
             if self._speech_sample_count >= min_samples:
                 segment = np.concatenate(self._speech_buffer)
                 self._segments_seen += 1
-                logger.info(f"Segment complete: {duration:.2f}s -> transcribing")
+                logger.info(
+                    f"Segment complete: {total_s:.2f}s "
+                    f"({speech_s:.2f}s speech) -> transcribing"
+                )
                 self.on_segment_complete(segment)
             else:
-                logger.info(f"Segment too short ({duration:.2f}s), discarding.")
+                logger.info(f"Segment too short ({speech_s:.2f}s speech), discarding.")
 
         # Reset state
         self._speech_buffer = []
         self._silence_counter = 0
         self._is_speaking = False
         self._speech_sample_count = 0
+        self._buffered_sample_count = 0
         self._vad_model.reset_states()
