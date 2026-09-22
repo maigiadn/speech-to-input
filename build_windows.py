@@ -29,7 +29,49 @@ def create_ico():
     img.save("icon.ico", format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
     print("Created icon.ico")
 
-def build():
+def check_interpreter():
+    """
+    PyInstaller phai chay bang CHINH interpreter dang chay file nay.
+
+    Neu goi 'pyinstaller' tu PATH, no co the la cua mot Python khac: luc do
+    danh sach DLL CUDA duoc quet tu sys.path cua interpreter nay, con phan
+    phan tich thu vien lai lay tu interpreter kia. Build van chay, van tao ra
+    .exe, nhung thieu DLL - va chi phat hien khi chay that thi CUDA im lang
+    tut xuong CPU.
+    """
+    try:
+        import PyInstaller  # noqa: F401
+    except ImportError:
+        sys.exit(
+            f"PyInstaller khong co trong {sys.executable}.\n"
+            f"Cai bang: \"{sys.executable}\" -m pip install pyinstaller\n"
+            f"Dung interpreter co day du thu vien cua app (torch, "
+            f"faster-whisper, nvidia-*) de build."
+        )
+
+
+def find_cuda_dlls():
+    """Tim DLL CUDA/cuDNN trong site-packages cua interpreter hien tai."""
+    dlls = []
+    for path in sys.path:
+        if "site-packages" not in path:
+            continue
+        nvidia_dir = os.path.join(path, "nvidia")
+        if not os.path.exists(nvidia_dir):
+            continue
+        print(f"Found nvidia directory at {nvidia_dir}")
+        for root, dirs, _files in os.walk(nvidia_dir):
+            if "bin" not in dirs:
+                continue
+            bin_path = os.path.join(root, "bin")
+            for f in os.listdir(bin_path):
+                if f.endswith(".dll"):
+                    dlls.append(os.path.join(bin_path, f))
+    return dlls
+
+
+def build(cpu_only=False):
+    check_interpreter()
     create_ico()
 
     # Xác định các thư viện cần thu thập toàn bộ (collect-all)
@@ -54,7 +96,9 @@ def build():
 
     # Khởi tạo lệnh PyInstaller
     cmd = [
-        "pyinstaller",
+        sys.executable,
+        "-m",
+        "PyInstaller",
         "--noconfirm",
         "--onedir",
         "--windowed",
@@ -63,21 +107,25 @@ def build():
         "--clean",
     ]
 
-    # Tìm thư mục bin của các thư viện nvidia (CUDA/cuDNN)
-    # Chúng ta quét qua các đường dẫn trong sys.path để tìm site-packages
-    for path in sys.path:
-        if 'site-packages' in path:
-            nvidia_dir = os.path.join(path, "nvidia")
-            if os.path.exists(nvidia_dir):
-                print(f"Found nvidia directory at {nvidia_dir}")
-                for root, dirs, files in os.walk(nvidia_dir):
-                    if "bin" in dirs:
-                        bin_path = os.path.join(root, "bin")
-                        for f in os.listdir(bin_path):
-                            if f.endswith(".dll"):
-                                dll_full_path = os.path.join(bin_path, f)
-                                # Thêm vào binaries: path_to_dll;dest_dir (trong app là gốc .)
-                                cmd.append(f"--add-binary={dll_full_path};.")
+    # DLL CUDA/cuDNN cho CTranslate2. Thiếu chúng thì app vẫn chạy nhưng tụt
+    # xuống CPU, nên không build im lặng một bản thiếu.
+    cuda_dlls = find_cuda_dlls()
+    if cuda_dlls:
+        print(f"Bundling {len(cuda_dlls)} CUDA/cuDNN DLL(s).")
+        for dll in cuda_dlls:
+            # binaries: path_to_dll;dest_dir (trong app là gốc .)
+            cmd.append(f"--add-binary={dll};.")
+    elif cpu_only:
+        print("Khong tim thay DLL CUDA - build ban CPU-only theo yeu cau.")
+    else:
+        sys.exit(
+            f"Khong tim thay package 'nvidia' nao trong site-packages cua\n"
+            f"  {sys.executable}\n\n"
+            f"Build tu interpreter nay se ra ban CPU-only, va CTranslate2 se\n"
+            f"im lang chay bang CPU thay vi bao loi.\n\n"
+            f"Dung interpreter co cai nvidia-cublas-cu12 / nvidia-cudnn-cu12,\n"
+            f"hoac chay lai voi --cpu-only neu that su muon ban CPU."
+        )
 
     # Thêm các tham số collect-all
     for pkg in packages_to_collect:
@@ -90,8 +138,8 @@ def build():
     # File thực thi chính
     cmd.append("main.py")
 
-    print(f"Running command: pyinstaller {' '.join(cmd[:15])}... (with many binaries)")
+    print(f"Building with {sys.executable}")
     subprocess.run(cmd, check=True)
 
 if __name__ == "__main__":
-    build()
+    build(cpu_only="--cpu-only" in sys.argv)
