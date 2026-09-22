@@ -33,6 +33,12 @@ DEFAULT_CONFIG = {
     # Canh bao neu micro khong nghe thay gi sau ngan nay giay (0 = tat)
     "silence_warning_seconds": 60,
 
+    # Loc ket qua Whisper khong dang tin (chong hallucination)
+    # Whisper bia ra cau quang cao YouTube khi audio qua yeu; hai nguong duoi
+    # dung chinh do tu tin cua model de loai chung.
+    "max_no_speech_prob": 0.6,
+    "min_avg_logprob": -1.0,
+
     # Performance
     "beam_size": 3,
     "max_segment_duration": 30,

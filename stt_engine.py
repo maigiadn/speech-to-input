@@ -5,9 +5,48 @@ Auto-detects CUDA availability and falls back to CPU.
 """
 
 import logging
+import re
+import unicodedata
 import numpy as np
 
 logger = logging.getLogger(__name__)
+
+# Whisper duoc huan luyen tren rat nhieu phu de YouTube, nen khi audio qua yeu
+# hoac qua nhieu nhieu no thuong "doc thuoc long" cac cau ket video thay vi
+# thua nhan la khong nghe ra gi. Day la cac cau lap lai nhieu nhat voi
+# tieng Viet - so khop sau khi bo dau va chuan hoa khoang trang.
+_HALLUCINATION_PHRASES = [
+    "ghien mi go",
+    "hay subscribe cho kenh",
+    "dang ky kenh",
+    "subscribe cho kenh",
+    "ung ho kenh",
+    "de khong bo lo nhung video hap dan",
+    "cam on cac ban da theo doi",
+    "cam on cac ban da xem video",
+    "hen gap lai cac ban trong video tiep theo",
+    "hen gap lai o video sau",
+    "chuc cac ban xem video vui ve",
+    "an nut like va dang ky",
+    "like va subscribe",
+]
+
+
+def _normalize(text):
+    """Bo dau, ha chu thuong, gop khoang trang - de so khop on dinh."""
+    text = unicodedata.normalize("NFD", text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Mn")
+    text = text.replace("đ", "d").replace("Đ", "D")
+    text = re.sub(r"[^\w\s]", " ", text.lower())
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def is_hallucination(text):
+    """True neu text khop mot cau quang cao YouTube quen thuoc."""
+    normalized = _normalize(text)
+    if not normalized:
+        return False
+    return any(phrase in normalized for phrase in _HALLUCINATION_PHRASES)
 
 
 # Thu tu uu tien khi compute_type trong config khong dung duoc
@@ -155,8 +194,38 @@ class STTEngine:
             texts = []
             for segment in segments:
                 text = segment.text.strip()
-                if text:
-                    texts.append(text)
+                if not text:
+                    continue
+
+                # Whisper bao ro no tin bao nhieu. Doan bia thuong co
+                # no_speech_prob cao hoac avg_logprob rat thap - bo chung di
+                # thay vi go ra man hinh cua nguoi dung.
+                no_speech = getattr(segment, "no_speech_prob", 0.0)
+                avg_logprob = getattr(segment, "avg_logprob", 0.0)
+
+                if no_speech > self.config.max_no_speech_prob:
+                    logger.info(
+                        f"Bo qua (no_speech_prob={no_speech:.2f} > "
+                        f"{self.config.max_no_speech_prob}): {text}"
+                    )
+                    continue
+
+                if avg_logprob < self.config.min_avg_logprob:
+                    logger.info(
+                        f"Bo qua (avg_logprob={avg_logprob:.2f} < "
+                        f"{self.config.min_avg_logprob}): {text}"
+                    )
+                    continue
+
+                if is_hallucination(text):
+                    logger.info(
+                        f"Bo qua (cau quang cao YouTube quen thuoc, "
+                        f"no_speech={no_speech:.2f}, logprob={avg_logprob:.2f}): "
+                        f"{text}"
+                    )
+                    continue
+
+                texts.append(text)
 
             result = " ".join(texts)
             if result:
