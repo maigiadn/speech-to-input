@@ -22,7 +22,8 @@ def set_startup(active: bool):
         # Lấy đường dẫn file thực thi (hỗ trợ cả khi chạy file .py và .exe)
         if getattr(sys, 'frozen', False):
             # Nếu đang chạy từ file EXE đóng gói
-            app_path = sys.executable
+            # Dấu nháy để đường dẫn có dấu cách (vd. Program Files) vẫn chạy.
+            app_path = f'"{sys.executable}"'
         else:
             # Nếu đang chạy từ script Python
             # pythonw.exe tránh bật cửa sổ console mỗi lần đăng nhập.
