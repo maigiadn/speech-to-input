@@ -3,6 +3,8 @@
 
 # STT Engine
 faster-whisper>=1.0.0
+# tqdm 4.67.x breaks faster-whisper CUDA startup (disabled_tqdm._lock).
+tqdm==4.66.5
 
 # Audio capture
 sounddevice>=0.4.6

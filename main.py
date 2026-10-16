@@ -44,6 +44,14 @@ if sys.stdout is not None:
 if not handlers:
     handlers.append(logging.NullHandler())
 
+# Duoi pythonw.exe (autostart) hoac exe windowed, sys.stdout/stderr la None.
+# torch.hub (Silero VAD) va tqdm ghi progress ra do -> "'NoneType' object has
+# no attribute 'write'". Tro ve devnull de cac thu vien ghi vo hai.
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",

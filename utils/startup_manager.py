@@ -25,7 +25,10 @@ def set_startup(active: bool):
             app_path = sys.executable
         else:
             # Nếu đang chạy từ script Python
-            app_path = f'"{sys.executable}" "{os.path.abspath(sys.argv[0])}"'
+            # pythonw.exe tránh bật cửa sổ console mỗi lần đăng nhập.
+            pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+            interpreter = pythonw if os.path.exists(pythonw) else sys.executable
+            app_path = f'"{interpreter}" "{os.path.abspath(sys.argv[0])}"'
 
         key = winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
