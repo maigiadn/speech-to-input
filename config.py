@@ -13,8 +13,8 @@ DEFAULT_CONFIG = {
     # Model settings
     "model_size": "small",
     "language": "vi",
-    "device": "cuda",
-    "compute_type": "float16",
+    "device": "cuda",          # "cuda" | "cpu" | "auto"
+    "compute_type": "auto",    # "auto" = chon loai tot nhat GPU/CPU ho tro
 
     # Hotkey
     "hotkey": "ctrl+shift+a",
@@ -27,10 +27,24 @@ DEFAULT_CONFIG = {
     # Audio settings
     "sample_rate": 16000,
     "chunk_duration_ms": 32,
+    # Ten thiet bi thu am (None = thiet bi mac dinh cua Windows).
+    # Luu theo ten thay vi index vi index thay doi moi khi cam/rut thiet bi.
+    "input_device": None,
+    # Canh bao neu micro khong nghe thay gi sau ngan nay giay (0 = tat)
+    "silence_warning_seconds": 60,
+
+    # Loc ket qua Whisper khong dang tin (chong hallucination)
+    # Whisper bia ra cau quang cao YouTube khi audio qua yeu; hai nguong duoi
+    # dung chinh do tu tin cua model de loai chung.
+    "max_no_speech_prob": 0.6,
+    "min_avg_logprob": -1.0,
 
     # Performance
     "beam_size": 3,
     "max_segment_duration": 30,
+
+    # System settings
+    "run_at_startup": False,
 }
 
 

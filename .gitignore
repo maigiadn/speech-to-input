@@ -27,9 +27,15 @@ Thumbs.db
 # Config (user-specific)
 config.json
 
+# PyInstaller
+*.spec
+icon.ico
+
 # Models cache
 *.bin
 *.pt
+*.onnx
 
 # Logs
 *.log
+app.log

@@ -3,14 +3,21 @@
 
 # STT Engine
 faster-whisper>=1.0.0
+# tqdm 4.67.x breaks faster-whisper CUDA startup (disabled_tqdm._lock).
+tqdm==4.66.5
 
 # Audio capture
 sounddevice>=0.4.6
 numpy>=1.24.0
 
-# VAD (Silero) - requires torch
-# Install torch with CUDA separately first:
-#   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+# VAD (Silero) - requires torch + torchaudio (torchaudio is imported
+# transitively by silero-vad's hubconf.py, even though this app never
+# calls it directly). torch and torchaudio MUST be the same version -
+# a mismatch (e.g. torch 2.6.0 + torchaudio 2.11.0) makes torchaudio's
+# native extension fail to load (WinError 127 on Windows), which crashes
+# VAD loading and silently breaks dictation.
+# Install together, pinned to the same version, with CUDA separately first:
+#   pip install torch==2.6.0 torchvision==0.21.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu121
 
 # System tray
 pystray>=0.19.4
